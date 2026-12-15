@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Vancouver bikeways: which street gets which bikeway?</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+  <style>
+    body { margin: 0; font-family: sans-serif; }
+    #map { position: absolute; inset: 0; }
+    #legend {
+      position: absolute; top: 10px; left: 10px; width: 250px;
+      background: white; padding: 10px 12px; border-radius: 5px; font-size: 13px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3); line-height: 1.6;
+    }
+    #legend h3 { margin: 0 0 6px; font-size: 15px; }
+    .line { display: inline-block; width: 26px; vertical-align: middle; margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="legend">
+    <h3>Vancouver bikeways: which street gets which bikeway?</h3>
+    <label><input type="checkbox" value="Protected Bike Lanes" checked>
+      <span class="line" style="border-top: 4px solid #0a6e5c"></span>Protected bike lane</label><br>
+    <label><input type="checkbox" value="Painted Lanes" checked>
+      <span class="line" style="border-top: 3px solid #d95f02"></span>Painted lane</label><br>
+    <label><input type="checkbox" value="Local Street" checked>
+      <span class="line" style="border-top: 2px solid #3a7bd5"></span>Local street bikeway</label><br>
+    <label><input type="checkbox" value="Shared Lanes" checked>
+      <span class="line" style="border-top: 2px solid #8e5ea2"></span>Shared lane</label><br>
+    <span class="line" style="border-top: 2px dashed #8a8a8a"></span>City boundary (data stop here)<br>
+    <small>Untick a type to hide it. Click a line for details.</small>
+  </div>
+
+  <script>
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: 'vancouver-bikeways-style.json', // the file I saved from Maputnik
+      center: [-123.12, 49.255],
+      zoom: 11.2
+    });
+
+    map.addControl(new maplibregl.NavigationControl());
+
+    // checkboxes: show only the bikeway types that are ticked (setFilter)
+    const boxes = document.querySelectorAll('#legend input');
+    boxes.forEach(function (box) {
+      box.addEventListener('change', function () {
+        const ticked = [];
+        boxes.forEach(function (b) { if (b.checked) ticked.push(b.value); });
+        map.setFilter('bikeways', ['in', ['get', 'bikeway_type'], ['literal', ticked]]);
+      });
+    });
+
+    // popup on click
+    map.on('click', 'bikeways', function (e) {
+      const p = e.features[0].properties;
+      new maplibregl.Popup()
+        .setLngLat(e.lngLat)
+        .setHTML('<b>' + (p.street_name || p.bike_route_name || 'Unnamed') + '</b><br>' +
+                 p.bikeway_type + '<br>' +
+                 'Road class: ' + p.street_segment_type + '<br>' +
+                 'Built: ' + (p.year_of_construction || 'unknown'))
+        .addTo(map);
+    });
+    map.on('mouseenter', 'bikeways', function () { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', 'bikeways', function () { map.getCanvas().style.cursor = ''; });
+  </script>
+</body>
+</html>
