@@ -1,165 +1,134 @@
-// p5.js canvas over a MapLibre map: meteorites, sized by mass.
-// Needs a web server (loadTable reads a CSV) and Meteorite_Landings.csv in the same folder.
+// Meteorites near our school
+// p5 canvas on top of a MapLibre map. Needs a web server because loadTable reads a CSV.
+// Meteorite_Landings.csv must be in the same folder (same capital letters!).
 
-const UBC = [-123.246, 49.2606]; // [lng, lat]
-const STYLE = 'https://tiles.openfreemap.org/styles/dark'; // OpenFreeMap: no key needed
+let myMap;
+let canvas;
+let meteorites;
+let clickedPoint = null;
+let closest = null;
 
-let myMap, table;
-let meteorites = [];
-let school = null;   // {lat, lng}
-let nearest = [];
-let hovered = null;
+const options = {
+  container: 'map',
+  // positron is a pale grey basemap from OpenFreeMap (no key needed)
+  style: 'https://tiles.openfreemap.org/styles/positron',
+  center: [-123.246, 49.2606], // UBC (lng, lat)
+  zoom: 3                       // most of North America
+};
 
 function preload() {
-  table = loadTable('Meteorite_Landings.csv', 'csv', 'header');
+  meteorites = loadTable('Meteorite_Landings.csv', 'csv', 'header');
 }
 
 function setup() {
-  const canvas = createCanvas(windowWidth, windowHeight);
-  canvas.parent('canvas-holder');
+  canvas = createCanvas(windowWidth, windowHeight);
+  canvas.parent('canvasHolder');
+
+  myMap = new maplibregl.Map(options);
+
+  // only draw when the map moves, not every frame
   noLoop();
+  myMap.on('move', redraw);
+  myMap.on('load', redraw);
 
-  // Parse rows, dropping records with no usable location.
-  for (let i = 0; i < table.getRowCount(); i++) {
-    const r = table.getRow(i);
-    const lat = parseFloat(r.getString('reclat'));
-    const lng = parseFloat(r.getString('reclong'));
-    if (isNaN(lat) || isNaN(lng) || (lat === 0 && lng === 0)) continue;
-    const mass = parseFloat(r.getString('mass (g)'));
-    meteorites.push({
-      name: r.getString('name'),
-      fell: r.getString('fall') === 'Fell',
-      year: r.getString('year'),
-      mass: isNaN(mass) ? 1 : mass,
-      lat, lng
-    });
-  }
-  meteorites.sort((a, b) => b.mass - a.mass); // big ones drawn first, small on top
-
-  myMap = new maplibregl.Map({
-    container: 'map',
-    style: STYLE,
-    center: UBC,
-    zoom: startZoom(),
-    attributionControl: { compact: true }
+  // teacher clicks the school, we find the closest meteorite
+  myMap.on('click', function (e) {
+    clickedPoint = { lat: e.lngLat.lat, lng: e.lngLat.lng };
+    findClosest();
+    redraw();
   });
-
-  myMap.on('move', () => redraw());
-  myMap.on('load', () => redraw());
-  myMap.on('click', (e) => setSchool(e.lngLat.lat, e.lngLat.lng));
-  myMap.on('mousemove', (e) => updateHover(e.point.x, e.point.y, e.originalEvent));
-  myMap.on('mouseout', () => { hovered = null; document.getElementById('tip').style.display = 'none'; });
-}
-
-// Zoom so North America fits around UBC with only slivers of other continents.
-function startZoom() {
-  const zWidth = Math.log2(windowWidth / 2 / 156);   // ~110 degrees east of UBC to Iceland
-  const zHeight = Math.log2(windowHeight / 2 / 70);  // ~72N to the north
-  return constrain(Math.min(zWidth, zHeight), 1, 4);
 }
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
-  myMap.resize();
   redraw();
 }
 
-// The two bridge functions between map coordinates and canvas pixels
+// the two bridge functions from the tutorial
 function latLngToPixel(lat, lng) {
-  const p = myMap.project([lng, lat]);
-  return { x: p.x, y: p.y };
+  return myMap.project([lng, lat]);
 }
 function pixelToLatLng(x, y) {
-  const ll = myMap.unproject([x, y]);
-  return { lat: ll.lat, lng: ll.lng };
-}
-
-function diameter(mass) {
-  return constrain(0.06 * Math.sqrt(mass), 2.5, 40); // area follows mass
+  return myMap.unproject([x, y]);
 }
 
 function draw() {
   clear();
   noStroke();
 
-  // Additive blending: overlapping symbols glow brighter, showing density on the dark map.
-  blendMode(ADD);
-  for (const m of meteorites) {
-    const p = latLngToPixel(m.lat, m.lng);
-    if (p.x < -50 || p.x > width + 50 || p.y < -50 || p.y > height + 50) continue;
-    fill(m.fell ? color(255, 179, 71, 70) : color(79, 209, 255, 60));
-    ellipse(p.x, p.y, diameter(m.mass));
+  // MULTIPLY makes overlapping circles darker, so dense areas show up on the pale map
+  blendMode(MULTIPLY);
+
+  for (let i = 0; i < meteorites.getRowCount(); i++) {
+    const lat = Number(meteorites.getString(i, 'reclat'));
+    const lng = Number(meteorites.getString(i, 'reclong'));
+    const mass = Number(meteorites.getString(i, 'mass (g)'));
+    const fall = meteorites.getString(i, 'fall');
+
+    if (isNaN(lat) || isNaN(lng)) continue; // skip rows with no location
+    const pos = latLngToPixel(lat, lng);
+
+    // area follows mass (square root), zoom makes them a bit bigger
+    let size = sqrt(mass) * 0.01 * myMap.getZoom();
+    size = constrain(size, 3, 40);
+
+    if (fall === 'Fell') {
+      fill(230, 100, 0, 150);  // orange = people saw it fall
+    } else {
+      fill(60, 90, 200, 120);  // blue = found later
+    }
+    ellipse(pos.x, pos.y, size, size);
   }
+
   blendMode(BLEND);
 
-  // Nearest-5 lines and school marker
-  if (school) {
-    const s = latLngToPixel(school.lat, school.lng);
-    stroke(255, 255, 255, 170);
-    strokeWeight(1);
-    for (const n of nearest) {
-      const p = latLngToPixel(n.m.lat, n.m.lng);
-      line(s.x, s.y, p.x, p.y);
-    }
+  // line from the school to the closest meteorite
+  if (clickedPoint && closest) {
+    const s = latLngToPixel(clickedPoint.lat, clickedPoint.lng);
+    const c = latLngToPixel(closest.lat, closest.lng);
+    stroke(0);
+    strokeWeight(2);
+    line(s.x, s.y, c.x, c.y);
+    fill(255, 0, 80);
     noStroke();
-    for (const n of nearest) {
-      const p = latLngToPixel(n.m.lat, n.m.lng);
-      noFill(); stroke(255); strokeWeight(1.5);
-      ellipse(p.x, p.y, diameter(n.m.mass) + 6);
+    rectMode(CENTER);
+    rect(s.x, s.y, 12, 12); // school marker
+  }
+}
+
+function findClosest() {
+  let best = null;
+  let bestKm = Infinity;
+  for (let i = 0; i < meteorites.getRowCount(); i++) {
+    const lat = Number(meteorites.getString(i, 'reclat'));
+    const lng = Number(meteorites.getString(i, 'reclong'));
+    if (isNaN(lat) || isNaN(lng)) continue;
+    const km = distanceKm(clickedPoint.lat, clickedPoint.lng, lat, lng);
+    if (km < bestKm) {
+      bestKm = km;
+      best = {
+        name: meteorites.getString(i, 'name'),
+        fall: meteorites.getString(i, 'fall'),
+        mass: Number(meteorites.getString(i, 'mass (g)')),
+        lat: lat,
+        lng: lng
+      };
     }
-    fill(255, 80, 120); stroke(255); strokeWeight(2);
-    triangle(s.x, s.y - 12, s.x - 8, s.y + 5, s.x + 8, s.y + 5);
   }
-
-  if (hovered) {
-    const p = latLngToPixel(hovered.lat, hovered.lng);
-    noFill(); stroke(255, 255, 0); strokeWeight(2);
-    ellipse(p.x, p.y, diameter(hovered.mass) + 8);
-  }
+  closest = best;
+  document.getElementById('result').innerHTML =
+    '<b>Closest meteorite:</b> ' + best.name + '<br>' +
+    (best.fall === 'Fell' ? 'Seen to fall' : 'Found') + ', ' +
+    (best.mass / 1000).toFixed(1) + ' kg<br>' +
+    'About ' + bestKm.toFixed(0) + ' km from your click';
 }
 
-// Great-circle distance in km
-function haversine(lat1, lng1, lat2, lng2) {
-  const R = 6371, rad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
-  const a = Math.sin(dLat / 2) ** 2 +
-            Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-
-function setSchool(lat, lng) {
-  school = { lat, lng };
-  nearest = meteorites
-    .map(m => ({ m, km: haversine(lat, lng, m.lat, m.lng) }))
-    .sort((a, b) => a.km - b.km)
-    .slice(0, 5);
-
-  const items = nearest.map(n =>
-    `<li><b>${n.m.name}</b> (${n.m.fell ? 'fell' : 'found'}${n.m.year ? ', ' + n.m.year : ''})<br>` +
-    `${n.km.toFixed(0)} km away, ${formatMass(n.m.mass)}</li>`).join('');
-  document.getElementById('results').innerHTML = `<p><b>Closest to your school:</b></p><ol>${items}</ol>`;
-  redraw();
-}
-
-function formatMass(g) {
-  return g >= 1000 ? (g / 1000).toFixed(1) + ' kg' : g.toFixed(0) + ' g';
-}
-
-function updateHover(x, y, evt) {
-  let best = null, bestD = 12;
-  for (const m of meteorites) {
-    const p = latLngToPixel(m.lat, m.lng);
-    const d = dist(x, y, p.x, p.y);
-    if (d < bestD) { bestD = d; best = m; }
-  }
-  const tip = document.getElementById('tip');
-  if (best !== hovered) { hovered = best; redraw(); }
-  if (best) {
-    tip.style.display = 'block';
-    tip.style.left = (evt.clientX + 12) + 'px';
-    tip.style.top = (evt.clientY + 12) + 'px';
-    tip.textContent = `${best.name}: ${best.fell ? 'fell' : 'found'}${best.year ? ' ' + best.year : ''}, ${formatMass(best.mass)}`;
-  } else {
-    tip.style.display = 'none';
-  }
+// haversine formula (distance on a sphere), I found it online
+function distanceKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const dLat = radians(lat2 - lat1);
+  const dLng = radians(lng2 - lng1);
+  const a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(radians(lat1)) * cos(radians(lat2)) * sin(dLng / 2) * sin(dLng / 2);
+  return 2 * R * asin(sqrt(a));
 }
