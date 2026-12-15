@@ -1,152 +1,92 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <meta charset="utf-8" />
-    <title>UBC Parking Facilities</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-    <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
-    <style>
-        body { margin: 0; padding: 0; }
-        #map { position: absolute; top: 0; bottom: 0; width: 100%; }
-        
-        /* Styling for the top info box */
-        #info {
-            position: absolute;
-            top: 10px;
-            left: 10px;
-            background: white;
-            padding: 10px 15px;
-            border-radius: 6px;
-            font-family: sans-serif;
-            font-size: 14px;
-            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-            z-index: 1;
-        }
-
-        /* Styling for the legend */
-        #legend {
-            position: absolute;
-            bottom: 30px;
-            right: 10px;
-            background: white;
-            padding: 12px;
-            border-radius: 6px;
-            font-family: sans-serif;
-            font-size: 13px;
-            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-            z-index: 1;
-        }
-        .legend-item { display: flex; align-items: center; margin-bottom: 6px; }
-        .legend-item:last-child { margin-bottom: 0; }
-        .legend-color {
-            width: 14px; height: 14px; border-radius: 50%;
-            margin-right: 8px; border: 1px solid #fff;
-        }
-    </style>
+  <meta charset="utf-8">
+  <title>UBC Parking</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" rel="stylesheet">
+  <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+  <style>
+    body { margin: 0; font-family: sans-serif; }
+    #map { position: absolute; top: 0; bottom: 0; width: 100%; }
+    #legend {
+      position: absolute; bottom: 30px; left: 10px; background: white;
+      padding: 10px; border-radius: 5px; font-size: 13px; line-height: 1.6;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    }
+    .dot { display: inline-block; border-radius: 50%; border: 1px solid #fff; vertical-align: middle; }
+  </style>
 </head>
 <body>
-    <div id="info">Click a parking facility to see its rate and hours.</div>
-    
-    <!-- Legend HTML -->
-    <div id="legend">
-        <div class="legend-item">
-            <div class="legend-color" style="background-color: #0078ff;"></div>
-            <span>Accessible Parking Available</span>
-        </div>
-        <div class="legend-item">
-            <div class="legend-color" style="background-color: #ff7f00;"></div>
-            <span>Standard Parking</span>
-        </div>
-    </div>
+  <div id="map"></div>
+  <div id="legend">
+    <b>UBC parking facilities</b><br>
+    <span class="dot" style="width:12px;height:12px;background:#1f78b4"></span> has accessible parking<br>
+    <span class="dot" style="width:12px;height:12px;background:#e66101"></span> no accessible parking<br>
+    <span class="dot" style="width:18px;height:18px;background:#999"></span> bigger = has EV charging<br>
+    <small>Click a circle for rate and hours</small>
+  </div>
 
-    <div id="map"></div>
+  <script>
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: 'https://tiles.openfreemap.org/styles/positron',
+      center: [-123.2465, 49.2620],
+      zoom: 14.3
+    });
 
-    <script>
-        // ============================================================
-        // 1. Create the map with a REAL base map style
-        // ============================================================
-        const map = new maplibregl.Map({
-            container: 'map',
-            // Using CARTO Voyager: A free, detailed, street-level map style
-            style: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json', 
-            center: [-123.2465, 49.2605], // UBC Campus
-            zoom: 15 // Zoomed in a bit more to see buildings
-        });
+    const url = 'https://raw.githubusercontent.com/UBCGeodata/ubcv-parking/master/geojson/ubcv_parking_www.geojson';
 
-        // ============================================================
-        // 2. After the map loads, add the data source and layer
-        // ============================================================
-        map.on('load', () => {
-            // Add the GeoJSON data source for UBC parking
-            map.addSource('ubc-parking', {
-                type: 'geojson',
-                data: 'https://raw.githubusercontent.com/UBCGeodata/ubcv-parking/master/geojson/ubcv_parking_www.geojson'
-            });
+    map.on('load', function () {
+      map.addSource('parking', {
+        type: 'geojson',
+        data: url,
+        attribution: 'Parking: UBC Geodata (PDDL 1.0)'
+      });
 
-            // Add a circle layer and style it using an attribute expression
-            map.addLayer({
-                id: 'parking-circles',
-                type: 'circle',
-                source: 'ubc-parking',
-                paint: {
-                    // Expression: read the FAC_DISABLED attribute.
-                    // "1" means accessible spots; "0" means standard.
-                    'circle-color': [
-                        'case',
-                        ['==', ['get', 'FAC_DISABLED'], '1'],
-                        '#0078ff', // Bright Blue
-                        '#ff7f00'  // Bright Orange
-                    ],
+      map.addLayer({
+        id: 'parking-circles',
+        type: 'circle',
+        source: 'parking',
+        paint: {
+          // expression 1: colour reads FAC_DISABLED ("1" = accessible stalls)
+          'circle-color': ['match', ['get', 'FAC_DISABLED'],
+            '1', '#1f78b4',
+            '#e66101'],
+          // expression 2: radius reads FAC_EV, and also grows with zoom
+          'circle-radius': ['interpolate', ['linear'], ['zoom'],
+            13, ['match', ['get', 'FAC_EV'], '1', 6, 3],
+            17, ['match', ['get', 'FAC_EV'], '1', 16, 9]],
+          'circle-opacity': 0.85,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.5
+        }
+      });
 
-                    // Make the circles larger and scale them with zoom
-                    'circle-radius': [
-                        'interpolate', ['linear'], ['zoom'],
-                        13, 4,
-                        16, 10,
-                        19, 20
-                    ],
+      // popup: tells things the circle can not show
+      map.on('click', 'parking-circles', function (e) {
+        const p = e.features[0].properties;
+        const html =
+          '<b>' + p.FAC_DESCRIPTION + '</b><br>' +
+          'Rate: ' + (p.FAC_RATE || 'not listed') + '<br>' +
+          'Hours: ' + (p.FAC_HOURSDAY || 'not listed') + '<br>' +
+          'Accessible stalls: ' + (p.FAC_DISABLED === '1' ? 'yes' : 'no') + '<br>' +
+          'EV charging: ' + (p.FAC_EV === '1' ? 'yes' : 'no');
+        new maplibregl.Popup()
+          .setLngLat(e.features[0].geometry.coordinates)
+          .setHTML(html)
+          .addTo(map);
+      });
 
-                    'circle-opacity': 0.9,
-                    // Add a thick white stroke to make them pop against the map
-                    'circle-stroke-width': 2,
-                    'circle-stroke-color': '#ffffff'
-                }
-            });
+      map.on('mouseenter', 'parking-circles', function () {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', 'parking-circles', function () {
+        map.getCanvas().style.cursor = '';
+      });
+    });
 
-            // ============================================================
-            // 3. Add a click popup showing parking details
-            // ============================================================
-            map.on('click', 'parking-circles', (e) => {
-                const properties = e.features[0].properties;
-
-                const description = properties.FAC_DESCRIPTION || 'Parking Facility';
-                const rate = properties.FAC_RATE || 'Rate not available';
-                const hours = properties.FAC_HOURSDAY || 'Hours not available';
-
-                const htmlContent = `
-                    <div style="font-family: sans-serif; max-width: 250px; line-height: 1.4;">
-                        <h3 style="margin: 0 0 8px 0; color: #333;">${description}</h3>
-                        <p style="margin: 0 0 4px 0;"><strong>Rate:</strong> ${rate}</p>
-                        <p style="margin: 0;"><strong>Day Hours:</strong> ${hours}</p>
-                    </div>
-                `;
-
-                new maplibregl.Popup({ maxWidth: '300px' })
-                    .setLngLat(e.lngLat)
-                    .setHTML(htmlContent)
-                    .addTo(map);
-            });
-
-            // Change the cursor to a pointer when hovering over a facility
-            map.on('mouseenter', 'parking-circles', () => {
-                map.getCanvas().style.cursor = 'pointer';
-            });
-
-            map.on('mouseleave', 'parking-circles', () => {
-                map.getCanvas().style.cursor = '';
-            });
-        });
-    </script>
+    map.addControl(new maplibregl.NavigationControl());
+  </script>
 </body>
 </html>
